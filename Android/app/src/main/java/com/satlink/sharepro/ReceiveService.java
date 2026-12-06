@@ -293,7 +293,7 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
     @Override public void onProgress(String session, String name, long done, long size, long speed) {
         TransferLog.progress(this, TransferLog.RECEIVE, key(session), name, done, size, speed);
         int p = size > 0 ? (int) Math.min(100, done * 100L / size) : 0;
-        update(L.t("استلام: ", "Receiving: ") + name + " · " + p + "% · " + NetworkUtils.formatSpeed(speed), p);
+        update(L.t("استلام: ", "Receiving: ") + name + " · " + p + "%" + (speed > 0 ? " · " + NetworkUtils.formatSpeed(speed) : ""), p);
     }
 
     @Override public void onParts(String session, String name, int[] percents) {

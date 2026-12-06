@@ -3,18 +3,18 @@ import os, sys, time, socket, struct, threading, subprocess, platform, hashlib, 
 from pathlib import Path
 try:
     from PySide6.QtCore import Qt, Signal, QObject, QTimer, QSize, QUrl
-    from PySide6.QtGui import QIcon, QAction, QPixmap, QDesktopServices
+    from PySide6.QtGui import QIcon, QAction, QPixmap, QDesktopServices, QMovie
     from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFileDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QFrame, QCheckBox, QSystemTrayIcon, QMenu, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QStackedWidget
     QT_BINDING = "PySide6"
 except ImportError:
     # Qt 5 supplies Windows x86 wheels; the same source builds as a 32-bit EXE.
     from PyQt5.QtCore import Qt, pyqtSignal as Signal, QObject, QTimer, QSize, QUrl
-    from PyQt5.QtGui import QIcon, QPixmap, QDesktopServices
+    from PyQt5.QtGui import QIcon, QPixmap, QDesktopServices, QMovie
     from PyQt5.QtWidgets import QApplication, QAction, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFileDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QFrame, QCheckBox, QSystemTrayIcon, QMenu, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QStackedWidget
     QT_BINDING = "PyQt5"
 
 APP_NAME = "SatLink Share PRO"
-APP_VERSION = "5.2"
+APP_VERSION = "5.3"
 DEVELOPER = "مهند سات لنك"
 ANDROID_TCP_PORT = 8988
 ANDROID_UDP_PORT = 8989
@@ -1409,8 +1409,15 @@ class MainWindow(QMainWindow):
         back = QPushButton(tr("رجوع ›", "‹ Back")); back.setObjectName("BackButton"); back.setCursor(Qt.PointingHandCursor); back.clicked.connect(self.show_home)
         row.addWidget(back)
         if icon_name:
-            icon = QLabel(); pix = QPixmap(str(asset_path(icon_name)))
-            if not pix.isNull(): icon.setPixmap(pix.scaled(78, 62, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            icon = QLabel()
+            anim = asset_path("send_anim.gif")
+            if icon_name == "ic_send.png" and anim.exists() and not ui_setting("light", False):
+                # الطائرة المتحركة بدل الصورة الثابتة
+                movie = QMovie(str(anim)); movie.setScaledSize(QSize(80, 67)); icon.setMovie(movie); movie.start()
+                icon._movie = movie
+            else:
+                pix = QPixmap(str(asset_path(icon_name)))
+                if not pix.isNull(): icon.setPixmap(pix.scaled(78, 62, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             row.addWidget(icon)
         texts = QVBoxLayout(); t = QLabel(title); t.setObjectName("PageTitle")
         d = QLabel(tr("المطور: ", "Developer: ") + tr(DEVELOPER, "Muhannad SatLink")); d.setObjectName("Developer")

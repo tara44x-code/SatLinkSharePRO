@@ -27,6 +27,7 @@ gui.QIcon = object
 gui.QAction = object
 gui.QPixmap = object
 gui.QDesktopServices = object
+gui.QMovie = object
 for name in ("QApplication QMainWindow QWidget QVBoxLayout QHBoxLayout QLabel QPushButton QFileDialog "
              "QTextEdit QLineEdit QListWidget QListWidgetItem QMessageBox QProgressBar QFrame QCheckBox "
              "QSystemTrayIcon QMenu QTableWidget QTableWidgetItem QAbstractItemView QHeaderView QStackedWidget").split():
@@ -106,7 +107,7 @@ class ProtocolTests(unittest.TestCase):
             core5, gui5, widgets5 = (sys.modules[f"PyQt5.{name}"] for name in ("QtCore", "QtGui", "QtWidgets"))
             core5.Qt = core.Qt; core5.QObject = object; core5.pyqtSignal = core.Signal; core5.QTimer = object
             core5.QSize = object; core5.QUrl = object
-            gui5.QIcon = object; gui5.QPixmap = object; gui5.QDesktopServices = object
+            gui5.QIcon = object; gui5.QPixmap = object; gui5.QDesktopServices = object; gui5.QMovie = object
             for name in ("QApplication QMainWindow QWidget QVBoxLayout QHBoxLayout QLabel QPushButton QFileDialog "
                          "QTextEdit QLineEdit QListWidget QListWidgetItem QMessageBox QProgressBar QFrame QCheckBox "
                          "QSystemTrayIcon QMenu QTableWidget QTableWidgetItem QAbstractItemView QHeaderView QAction QStackedWidget").split():

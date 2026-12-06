@@ -152,7 +152,7 @@ public class SendService extends Service implements SenderClient.Listener {
     @Override public void onProgress(String batch, String name, long done, long size, long speed) {
         TransferLog.progress(this, TransferLog.SEND, batch, name, done, size, speed);
         int p = size > 0 ? (int) Math.min(100, done * 100L / size) : 0;
-        update(L.t("إرسال: ", "Sending: ") + name + " · " + p + "% · " + NetworkUtils.formatSpeed(speed), p);
+        update(L.t("إرسال: ", "Sending: ") + name + " · " + p + "%" + (speed > 0 ? " · " + NetworkUtils.formatSpeed(speed) : ""), p);
     }
 
     @Override public void onParts(String batch, String name, int[] percents) {

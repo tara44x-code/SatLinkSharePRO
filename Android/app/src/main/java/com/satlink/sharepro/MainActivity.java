@@ -328,7 +328,10 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         back.setContentDescription(L.t("رجوع", "Back"));
         back.setOnClickListener(v -> onBackPressed());
         bar.addView(back, lp(dp(44), -1));
-        if (iconRes != 0) {
+        if (iconRes == R.drawable.ic_send_neon && !L.light()) {
+            // الطائرة المتحركة (فيديو) بدل الصورة الثابتة
+            bar.addView(new LoopVideoView(this, R.raw.send_anim), lp(dp(67), dp(56)));
+        } else if (iconRes != 0) {
             ImageView icon = new ImageView(this);
             icon.setImageResource(iconRes);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);

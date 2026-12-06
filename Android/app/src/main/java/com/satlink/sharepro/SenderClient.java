@@ -272,7 +272,9 @@ public class SenderClient {
     }
 
     private void streamFile(String batch, FileItem item, long offset, DataOutputStream out, byte[] buffer) throws IOException {
-        long size = item.size, sent = offset, lastBytes = offset, lastTick = System.currentTimeMillis();
+        long size = item.size, sent = offset, lastTick = System.currentTimeMillis();
+        SpeedMeter meter = new SpeedMeter();
+        meter.update(sent);
         if (sent >= size) return;
         try (InputStream raw = FileStoreUtils.openInputAt(context, item.uri, offset);
              BufferedInputStream fileIn = new BufferedInputStream(raw, BUFFER)) {
@@ -284,8 +286,7 @@ public class SenderClient {
                 long now = System.currentTimeMillis();
                 if (now - lastTick >= 300) {
                     // يبقى أقل من 100% حتى يؤكد المستلم الحفظ.
-                    listener.onProgress(batch, item.name, Math.min(sent, size - 1), size, (sent - lastBytes) * 1000 / Math.max(1, now - lastTick));
-                    lastBytes = sent;
+                    listener.onProgress(batch, item.name, Math.min(sent, size - 1), size, meter.update(sent));
                     lastTick = now;
                 }
             }
@@ -343,17 +344,19 @@ public class SenderClient {
             threads.add(t);
             t.start();
         }
-        long lastBytes = 0, lastTick = System.currentTimeMillis();
+        long lastTick = System.currentTimeMillis();
+        SpeedMeter meter = new SpeedMeter();
+        meter.update(0);
         for (Thread t : threads) {
             while (t.isAlive()) {
                 try { t.join(300); } catch (InterruptedException ignored) {}
                 long now = System.currentTimeMillis(), got = progress.get();
                 if (now - lastTick >= 300) {
-                    listener.onProgress(batch, item.name, Math.min(offset + got, item.size - 1), item.size, (got - lastBytes) * 1000 / Math.max(1, now - lastTick));
+                    listener.onProgress(batch, item.name, Math.min(offset + got, item.size - 1), item.size, meter.update(got));
                     int[] pct = new int[streams];
                     synchronized (partDone) { for (int p = 0; p < streams; p++) pct[p] = (int) (partLen[p] == 0 ? 100 : partDone[p] * 100 / partLen[p]); }
                     listener.onParts(batch, item.name, pct);
-                    lastBytes = got; lastTick = now;
+                    lastTick = now;
                 }
             }
         }

@@ -215,8 +215,9 @@ public class ReceiverServer {
 
     private long receiveInline(DataInputStream in, String session, String fileName, long total, long offset, byte[] buffer) throws IOException {
         long received = offset;
-        long lastBytes = received;
         long lastTick = System.currentTimeMillis();
+        SpeedMeter meter = new SpeedMeter();
+        meter.update(received);
         if (received >= total) return received;
         try (OutputStream rawOut = FileStoreUtils.openPartialOutput(context, fileName, total, received);
              BufferedOutputStream fileOut = new BufferedOutputStream(rawOut, BUFFER)) {
@@ -227,9 +228,7 @@ public class ReceiverServer {
                 received += read;
                 long now = System.currentTimeMillis();
                 if (now - lastTick >= 300) {
-                    long speed = (received - lastBytes) * 1000 / Math.max(1, now - lastTick);
-                    listener.onProgress(session, fileName, received, total, speed);
-                    lastBytes = received;
+                    listener.onProgress(session, fileName, received, total, meter.update(received));
                     lastTick = now;
                 }
             }
@@ -373,16 +372,18 @@ public class ReceiverServer {
                     ParallelFile pf = new ParallelFile(name, size, offset, streams, FileStoreUtils.openPartialRandom(context, name, size));
                     try {
                         synchronized (state) { state.files.put(index, pf); state.notifyAll(); }
-                        long lastTick = System.currentTimeMillis(), lastBytes = offset;
+                        long lastTick = System.currentTimeMillis();
+                        SpeedMeter meter = new SpeedMeter();
+                        meter.update(offset);
                         synchronized (pf) {
                             while (pf.finished < pf.expected && pf.failed == null) {
                                 pf.wait(300);
                                 long now = System.currentTimeMillis();
                                 long got = pf.received();
                                 if (now - lastTick >= 300) {
-                                    listener.onProgress(session, name, got, size, (got - lastBytes) * 1000 / Math.max(1, now - lastTick));
+                                    listener.onProgress(session, name, got, size, meter.update(got));
                                     listener.onParts(session, name, pf.percents());
-                                    lastTick = now; lastBytes = got;
+                                    lastTick = now;
                                 }
                             }
                             if (pf.failed != null) throw new IOException(pf.failed);
