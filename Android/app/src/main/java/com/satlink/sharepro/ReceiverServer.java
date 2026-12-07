@@ -200,7 +200,7 @@ public class ReceiverServer {
                 listener.onFileStarted(session, senderName, fileName, total, resumeFrom);
                 long received = receiveInline(in, session, fileName, total, resumeFrom, buffer);
                 if (received < total) throw new java.io.EOFException("انقطع الاتصال أثناء استلام " + fileName);
-                Uri saved = FileStoreUtils.copyPartialToDownloads(context, fileName, total);
+                Uri saved = finalizeOrReset(fileName, total);
                 FileStoreUtils.deletePartial(context, fileName, total);
                 rememberSaved(recentKey, saved);
                 listener.onFileSaved(session, fileName, total, saved);
@@ -225,7 +225,7 @@ public class ReceiverServer {
         SpeedMeter meter = new SpeedMeter();
         meter.update(received);
         if (received >= total) return received;
-        try (OutputStream rawOut = FileStoreUtils.openPartialOutput(context, fileName, total, received);
+        try (OutputStream rawOut = openOrReset(fileName, total, received);
              BufferedOutputStream fileOut = new BufferedOutputStream(rawOut, BUFFER)) {
             while (received < total) {
                 int read = in.read(buffer, 0, (int) Math.min(buffer.length, total - received));
@@ -375,7 +375,7 @@ public class ReceiverServer {
                 } else {
                     int streams = in.readInt();
                     if (streams < 1 || streams > 8) throw new IllegalStateException("bad streams");
-                    ParallelFile pf = new ParallelFile(name, size, offset, streams, FileStoreUtils.openPartialRandom(context, name, size));
+                    ParallelFile pf = new ParallelFile(name, size, offset, streams, randomOrReset(name, size));
                     try {
                         synchronized (state) { state.files.put(index, pf); state.notifyAll(); }
                         long lastTick = System.currentTimeMillis();
@@ -399,7 +399,7 @@ public class ReceiverServer {
                     }
                     listener.onProgress(session, name, size, size, 0);
                 }
-                Uri saved = FileStoreUtils.copyPartialToDownloads(context, name, size);
+                Uri saved = finalizeOrReset(name, size);
                 FileStoreUtils.deletePartial(context, name, size);
                 rememberSaved(recentKey, saved);
                 listener.onFileSaved(session, name, size, saved);
@@ -478,6 +478,48 @@ public class ReceiverServer {
             synchronized (pf) { if (pf.failed == null) pf.failed = "انقطع أحد مسارات النقل"; pf.notifyAll(); }
             throw e;
         }
+    }
+
+    // ------------------------------------------------------------------ بقايا محاولات فاشلة
+
+    /**
+     * إذا فشل فتح الملف المؤقت أو حفظه (مو انقطاع شبكة)، نمسح بقايا المحاولات السابقة لنفس الاسم
+     * والحجم حتى تبدأ المحاولة الجاية نظيفة، بدل ما تفشل بنفس المكان كل مرة.
+     */
+    private final HashMap<String, Integer> finalizeFailures = new HashMap<>();
+
+    private OutputStream openOrReset(String name, long size, long offset) throws IOException {
+        try { return FileStoreUtils.openPartialOutput(context, name, size, offset); }
+        catch (IOException | RuntimeException e) { resetLeftovers(name, size); throw asIo(e); }
+    }
+
+    private FileStoreUtils.RandomWriter randomOrReset(String name, long size) throws IOException {
+        try { return FileStoreUtils.openPartialRandom(context, name, size); }
+        catch (IOException | RuntimeException e) { resetLeftovers(name, size); throw asIo(e); }
+    }
+
+    private Uri finalizeOrReset(String name, long size) throws IOException {
+        String key = name + "\u0000" + size;
+        try {
+            Uri uri = FileStoreUtils.copyPartialToDownloads(context, name, size);
+            synchronized (finalizeFailures) { finalizeFailures.remove(key); }
+            return uri;
+        } catch (IOException | RuntimeException e) {
+            int n;
+            synchronized (finalizeFailures) { Integer prev = finalizeFailures.get(key); n = (prev == null ? 0 : prev) + 1; finalizeFailures.put(key, n); }
+            // أول فشل: نبقي الملف (قد يكون خللاً مؤقتاً). من الثاني: نبدأ من جديد.
+            if (n >= 2 || size < 64L * 1024 * 1024) resetLeftovers(name, size);
+            throw asIo(e);
+        }
+    }
+
+    private void resetLeftovers(String name, long size) {
+        FileStoreUtils.resetPartial(context, name, size);
+        FileStoreUtils.deletePartial(context, name, size);
+    }
+
+    private static IOException asIo(Exception e) {
+        return e instanceof IOException ? (IOException) e : new IOException(SenderClient.describe(e), e);
     }
 
     private void persist(ParallelFile pf, long start, long written, boolean force) {
