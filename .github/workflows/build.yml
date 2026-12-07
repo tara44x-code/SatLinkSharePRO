@@ -124,3 +124,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          # The in-app updater reads releases/latest, which ignores pre-releases.
+          prerelease: false
+          make_latest: true
