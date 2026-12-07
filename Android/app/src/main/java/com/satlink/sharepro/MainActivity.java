@@ -123,6 +123,7 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         configureWindow();
         requestNeededPermissions();
         if (!handleIntent(getIntent())) showHome();
+        autoCheckForUpdates();
     }
 
     private void applyThemeColors() {
@@ -1038,11 +1039,95 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         }
         content.addView(space(16));
 
+        content.addView(sectionHeader(L.t("التحديثات", "Updates")), lp(-1, -2));
+        content.addView(neonButton("⟳ " + L.t("فحص التحديثات الآن", "Check for updates now"), NeonDrawable.RAINBOW, v -> checkForUpdates(true)), lp(-1, dp(52)));
+        content.addView(space(6));
+        content.addView(settingSwitch(L.t("فحص تلقائي عند فتح التطبيق", "Check automatically when the app opens"),
+                prefs.getBoolean("auto_update", true), c -> prefs.edit().putBoolean("auto_update", c).apply()), lp(-1, -2));
+        content.addView(text(L.t("🔐 التحديث موقّع من GitHub ويتم التحقق منه قبل التثبيت.", "🔐 Updates are signed on GitHub and verified before installing."), 12, MUTED, false), lp(-1, -2));
+        content.addView(space(16));
+
         content.addView(sectionHeader(L.t("حول التطبيق", "About")), lp(-1, -2));
         String version = "";
         try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
         content.addView(text("SatLink Share PRO " + version + "\n" + L.t("المطور: ", "Developer: ") + developer()
                 + "\n" + L.t("نقل مشفر بين الهاتف والحاسبة، بالراوتر أو بدونه.", "Encrypted transfers between phones and PCs, with or without a router."), 14, MUTED, false), lp(-1, -2));
+    }
+
+    // =================================================================== التحديث أونلاين
+
+    @SuppressWarnings("deprecation")
+    private int currentVersionCode() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
+    }
+
+    private void autoCheckForUpdates() {
+        android.content.SharedPreferences p = getSharedPreferences("satlink_share_pro", MODE_PRIVATE);
+        if (!p.getBoolean("auto_update", true)) return;
+        long last = p.getLong("last_update_check", 0);
+        if (System.currentTimeMillis() - last < 6 * 60 * 60 * 1000L) return;
+        p.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
+        checkForUpdates(false);
+    }
+
+    private void checkForUpdates(boolean manual) {
+        if (manual) toast(L.t("جاري فحص التحديثات…", "Checking for updates…"));
+        final int current = currentVersionCode();
+        new Thread(() -> {
+            try {
+                Updater.Info info = Updater.check(current);
+                ui.post(() -> {
+                    if (isFinishing()) return;
+                    if (info == null) { if (manual) toast(L.t("عندك آخر نسخة ✓", "You have the latest version ✓")); }
+                    else showUpdateDialog(info);
+                });
+            } catch (Exception e) {
+                if (manual) ui.post(() -> toast(L.t("تعذر فحص التحديث: ", "Update check failed: ") + SenderClient.describe(e)));
+            }
+        }, "satlink-update-check").start();
+    }
+
+    private void showUpdateDialog(Updater.Info info) {
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("تحديث جديد متوفر", "Update available"))
+                .setMessage(L.t("النسخة ", "Version ") + info.version + " · " + NetworkUtils.formatBytes(info.size)
+                        + L.t("\n🔐 موقّع ومتحقق منه.", "\n🔐 Signed and verified."))
+                .setPositiveButton(L.t("تحديث الآن", "Update now"), (d, w) -> startUpdate(info))
+                .setNegativeButton(L.t("لاحقاً", "Later"), null)
+                .show();
+    }
+
+    private void startUpdate(Updater.Info info) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            toast(L.t("اسمح لـ SatLink بتثبيت التطبيقات، ثم ارجع واضغط تحديث", "Allow SatLink to install apps, then come back and tap Update"));
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {}
+            return;
+        }
+        final TextView status = text(L.t("جاري التنزيل…", "Downloading…"), 15, CYAN, true);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(dp(16), dp(20), dp(16), dp(10));
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle(L.t("تحديث SatLink ", "Updating SatLink ") + info.version)
+                .setView(status)
+                .setCancelable(false)
+                .create();
+        progress.show();
+        new Thread(() -> {
+            try {
+                java.io.File apk = Updater.download(this, info, (done, total) -> ui.post(() ->
+                        status.setText(L.t("جاري التنزيل… ", "Downloading… ") + (total > 0 ? done * 100 / total : 0) + "%  ·  " + NetworkUtils.formatBytes(done))));
+                ui.post(() -> status.setText(L.t("تم التحقق ✓ جاري التثبيت…", "Verified ✓ installing…")));
+                Updater.install(this, apk);
+                ui.post(() -> { try { progress.dismiss(); } catch (Exception ignored) {} });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    try { progress.dismiss(); } catch (Exception ignored) {}
+                    toast(L.t("تعذر التحديث: ", "Update failed: ") + SenderClient.describe(e));
+                });
+            }
+        }, "satlink-update").start();
     }
 
     private interface BoolSetter { void set(boolean value); }

@@ -84,7 +84,7 @@ jobs:
       - name: Build EXE
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name "SatLink Share PRO PC ${{ matrix.arch }}"
+          --name "SatLink-Share-PRO-PC-${{ matrix.arch }}"
           --icon assets/satlink_share_pc_icon.ico
           --add-data "assets;assets"
           satlink_share_pc.py
@@ -100,10 +100,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      UPDATE_KEY: ${{ secrets.SATLINK_UPDATE_KEY }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
+      - name: Collect files and build the signed update manifest
+        run: |
+          mkdir dist
+          find out -type f -exec cp {} dist/ \;
+          python3 .github/scripts/make_update_manifest.py dist "$GITHUB_REF_NAME"
+          if [ -n "$UPDATE_KEY" ]; then
+            printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update-key.pem"
+            openssl dgst -sha256 -sign "$RUNNER_TEMP/update-key.pem" -out dist/update.json.sig dist/update.json
+            rm -f "$RUNNER_TEMP/update-key.pem"
+            echo "update.json signed"
+          else
+            echo "::warning::SATLINK_UPDATE_KEY secret is missing: in-app updates will refuse this release"
+          fi
+          ls -la dist
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/**/*
+          files: dist/*

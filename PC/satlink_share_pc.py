@@ -14,7 +14,7 @@ except ImportError:
     QT_BINDING = "PyQt5"
 
 APP_NAME = "SatLink Share PRO"
-APP_VERSION = "5.3"
+APP_VERSION = "5.4"
 DEVELOPER = "مهند سات لنك"
 ANDROID_TCP_PORT = 8988
 ANDROID_UDP_PORT = 8989
@@ -280,6 +280,8 @@ class Bus(QObject):
     verify = Signal(str, str)  # peer name, 4-digit verification code shown while waiting for approval
     incoming = Signal(object)  # approval request {name, code, count, total, files, legacy, event, result}
     external_send = Signal(list)  # files handed over by Explorer's right-click "Send with SatLink"
+    update_found = Signal(object, bool)  # update info (or None), manual check
+    update_state = Signal(str, str)  # phase ("progress"/"error"/"ready"), text
 
 def transfer_eta(remaining, speed):
     if speed <= 0: return "—"
@@ -296,6 +298,100 @@ def transfer_update(bus, direction, filename, done, size, started, state, origin
     bus.transfer.emit(direction, filename, min(100, max(0, percent)),
                       speed_text,
                       transfer_eta(max(0, size - done), speed), state)
+
+# --------------------------------------------------------------------------- Online update
+# update.json is signed on GitHub with the private key kept in the SATLINK_UPDATE_KEY secret;
+# only this public key is shipped. A missing/invalid signature or SHA-256 mismatch refuses the update.
+UPDATE_BASE = "https://github.com/tara44x-code/SatLinkSharePRO/releases/latest/download/"
+UPDATE_PAGE = "https://github.com/tara44x-code/SatLinkSharePRO/releases/latest"
+UPDATE_PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEhFOjOVJMF4XI1xe358sQcYrWv9hJ9Kkekn/CnGYAOecBb/t8ZdnbwSNUVTWZYe/dBT/Gj94yaTMCXXB8t1dImA=="
+
+class UpdateError(Exception): pass
+
+def version_tuple(v):
+    out = []
+    for part in str(v).split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out)
+
+def _http_get(url, limit=None, progress=None, sink=None):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "SatLink-Share-PRO"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        chunks, done = [], 0
+        while True:
+            block = r.read(BUFFER)
+            if not block: break
+            done += len(block)
+            if limit and done > limit: raise UpdateError("response too large")
+            if sink is not None: sink(block)
+            else: chunks.append(block)
+            if progress: progress(done, total)
+        return b"".join(chunks)
+
+def verify_update_signature(data: bytes, signature: bytes) -> bool:
+    try:
+        import base64
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        key = serialization.load_der_public_key(base64.b64decode(UPDATE_PUBLIC_KEY))
+        key.verify(signature, data, ec.ECDSA(hashes.SHA256()))
+        return True
+    except Exception:
+        return False
+
+def update_arch():
+    return "x64" if struct.calcsize("P") == 8 else "x32"
+
+def check_for_update(base=None):
+    """Returns the signed update entry for this PC build, or None when already up to date."""
+    base = base or UPDATE_BASE
+    data = _http_get(base + "update.json", limit=256 * 1024)
+    try: sig = _http_get(base + "update.json.sig", limit=4096)
+    except Exception: raise UpdateError(tr("التحديث غير موقّع", "The update is not signed"))
+    if not verify_update_signature(data, sig): raise UpdateError(tr("توقيع التحديث غير صحيح", "Invalid update signature"))
+    manifest = json.loads(data.decode("utf-8"))
+    pc = manifest.get("pc") or {}
+    if version_tuple(pc.get("version", "0")) <= version_tuple(APP_VERSION): return None
+    entry = pc.get(update_arch())
+    if not entry: return None
+    return {"version": pc["version"], "file": entry["file"], "size": int(entry["size"]), "sha256": entry["sha256"], "base": base}
+
+def download_update(info, progress=None) -> Path:
+    target = Path(tempfile.gettempdir()) / ("SatLinkUpdate-" + info["file"])
+    digest = hashlib.sha256()
+    with open(target, "wb") as out:
+        def sink(block): out.write(block); digest.update(block)
+        _http_get(info["base"] + info["file"], limit=info["size"], progress=progress, sink=sink)
+    if target.stat().st_size != info["size"] or digest.hexdigest().lower() != info["sha256"].lower():
+        target.unlink(missing_ok=True)
+        raise UpdateError(tr("الملف المنزّل لا يطابق بصمة التحديث", "The download does not match the update fingerprint"))
+    return target
+
+def can_self_update():
+    return getattr(sys, "frozen", False) and sys.platform.startswith("win")
+
+def apply_update(new_exe: Path):
+    """Swaps the running EXE after this process exits, then starts the new one."""
+    current = Path(sys.executable).resolve()
+    script = Path(tempfile.gettempdir()) / "satlink_update.cmd"
+    script.write_text("\r\n".join([
+        "@echo off", "chcp 65001 >nul",
+        f'set "PID={os.getpid()}"',
+        ":wait",
+        'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul && (timeout /t 1 /nobreak >nul & goto wait)',
+        "set /a n=0",
+        ":copy",
+        f'move /y "{new_exe}" "{current}" >nul && goto run',
+        "set /a n+=1",
+        "if %n% lss 20 (timeout /t 1 /nobreak >nul & goto copy)",
+        ":run",
+        f'start "" "{current}"',
+        '(goto) 2>nul & del "%~f0"',
+    ]) + "\r\n", encoding="utf-8")
+    subprocess.Popen(["cmd", "/c", str(script)], creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
 
 # --------------------------------------------------------------------------- V6: encryption & trust
 
@@ -1537,11 +1633,17 @@ class MainWindow(QMainWindow):
                             "If search finds nothing but a manual IP works, press this once.")); fw_note.setObjectName("Muted"); fw_note.setWordWrap(True)
         enc = QLabel(tr("🔒 التشفير مفعل", "🔒 Encryption on") if encryption_available() else tr("⚠ التشفير غير متوفر بهذه النسخة", "⚠ Encryption unavailable in this build")); enc.setObjectName("Muted")
         for w in (self.ask_toggle, self.parallel_toggle, self.menu_toggle, self.btn_firewall, fw_note, enc): sev.addWidget(w)
+        upd, uv = self._panel(tr("التحديثات", "Updates"))
+        self.btn_update = QPushButton(tr("⟳ فحص التحديثات الآن", "⟳ Check for updates now"))
+        self.auto_update_toggle = QCheckBox(tr("فحص تلقائي عند فتح البرنامج", "Check automatically at startup")); self.auto_update_toggle.setChecked(ui_setting("auto_update", True))
+        self.update_label = QLabel(tr("🔐 التحديث موقّع من GitHub ويتم التحقق منه قبل التثبيت.", "🔐 Updates are signed on GitHub and verified before installing."))
+        self.update_label.setObjectName("Muted"); self.update_label.setWordWrap(True)
+        for w in (self.btn_update, self.auto_update_toggle, self.update_label): uv.addWidget(w)
         trust, tl = self._panel(tr("الأجهزة الموثوقة", "Trusted devices"))
         self.trusted_list = QListWidget(); self.btn_forget = QPushButton(tr("حذف الجهاز المحدد", "Remove selected")); self.btn_forget.setObjectName("Danger")
         tl.addWidget(self.trusted_list, 1); tl.addWidget(self.btn_forget)
         about = QLabel(f"{APP_NAME} {APP_VERSION} · " + tr("المطور: ", "Developer: ") + tr(DEVELOPER, "Muhannad SatLink")); about.setObjectName("Muted")
-        grid = QHBoxLayout(); left = QVBoxLayout(); left.addWidget(look); left.addWidget(sec); left.addStretch(1)
+        grid = QHBoxLayout(); left = QVBoxLayout(); left.addWidget(look); left.addWidget(sec); left.addWidget(upd); left.addStretch(1)
         grid.addLayout(left, 1); grid.addWidget(trust, 1); stv.addLayout(grid, 1); stv.addWidget(about)
         self.stack.addWidget(settings)
         self.refresh_receive_info(); self._update_selection_label(); self._update_home_status()
@@ -1566,6 +1668,9 @@ class MainWindow(QMainWindow):
         self.menu_toggle.toggled.connect(self.toggle_menu)
         self.btn_forget.clicked.connect(self.forget_selected)
         self.btn_firewall.clicked.connect(self.fix_firewall)
+        self.btn_update.clicked.connect(lambda: self.check_updates(True))
+        self.auto_update_toggle.toggled.connect(lambda on: save_settings({"auto_update": bool(on)}))
+        self.bus.update_found.connect(self.on_update_found); self.bus.update_state.connect(self.on_update_state)
         self.bus.log.connect(self.add_log); self.bus.devices.connect(self.update_devices); self.bus.receiving_state.connect(self.update_receiving_state)
         self.bus.transfer.connect(self.update_transfer); self.bus.verify.connect(self.show_code)
         self.bus.incoming.connect(self.ask_incoming); self.bus.external_send.connect(self.select_paths)
@@ -1765,6 +1870,71 @@ class MainWindow(QMainWindow):
         except Exception: ok = False
         QMessageBox.information(self, "SatLink", tr("تمت إضافة السماح. ارجع للإرسال واضغط «بحث».", "Allowed. Go back to Send and press Scan.")
                                 if ok else tr("لم تتم الموافقة على طلب Windows.", "Windows permission was not granted."))
+    # ------------------------------------------------------------ online update
+    def auto_check_updates(self):
+        if not ui_setting("auto_update", True): return
+        if time.time() - float(ui_setting("last_update_check", 0) or 0) < 6 * 3600: return
+        save_settings({"last_update_check": time.time()})
+        self.check_updates(False)
+    def check_updates(self, manual):
+        if getattr(self, "_updating", False): return
+        if manual: self.update_label.setText(tr("جاري فحص التحديثات…", "Checking for updates…"))
+        def work():
+            try: self.bus.update_found.emit(check_for_update(), manual)
+            except Exception as exc:
+                if manual: self.bus.update_state.emit("error", tr("تعذر فحص التحديث: ", "Update check failed: ") + str(exc))
+        threading.Thread(target=work, daemon=True).start()
+    def on_update_found(self, info, manual):
+        if info is None:
+            if manual: self.update_label.setText(tr("عندك آخر نسخة ✓", "You have the latest version ✓"))
+            return
+        size = f"{info['size'] / 1048576:.1f} MB"
+        if not can_self_update():
+            if QMessageBox.question(self, "SatLink", tr(f"تحديث جديد {info['version']} متوفر. أفتح صفحة التنزيل؟", f"Update {info['version']} is available. Open the download page?")) == QMessageBox.Yes:
+                QDesktopServices.openUrl(QUrl(UPDATE_PAGE))
+            return
+        receiving = False
+        with self.receiver.active_lock: receiving = bool(self.receiver.active)
+        if self.sender.is_busy() or receiving:
+            if QMessageBox.question(self, "SatLink", tr("أكو نقل شغال. التحديث راح يوقفه ويعيد تشغيل البرنامج. تكمل؟",
+                                                       "A transfer is running. Updating will stop it and restart the program. Continue?")) != QMessageBox.Yes:
+                return
+        if QMessageBox.question(self, tr("تحديث جديد متوفر", "Update available"),
+                                tr(f"النسخة {info['version']} · {size}\n🔐 موقّع ومتحقق منه.\n\nتحديث الآن؟ البرنامج راح يعيد التشغيل.",
+                                   f"Version {info['version']} · {size}\n🔐 Signed and verified.\n\nUpdate now? The program will restart.")) != QMessageBox.Yes:
+            return
+        self._updating = True; self.btn_update.setEnabled(False)
+        if self.isHidden(): self.show()
+        self.show_settings()
+        def work():
+            try:
+                last = [0.0]
+                def progress(done, total):
+                    now = time.monotonic()
+                    if now - last[0] > 0.25:
+                        last[0] = now
+                        self.bus.update_state.emit("progress", tr("جاري التنزيل… ", "Downloading… ") + f"{done * 100 // max(total or info['size'], 1)}%")
+                path = download_update(info, progress)
+                self.bus.update_state.emit("ready", str(path))
+            except Exception as exc:
+                self.bus.update_state.emit("error", tr("تعذر التحديث: ", "Update failed: ") + str(exc))
+        threading.Thread(target=work, daemon=True).start()
+    def on_update_state(self, phase, text):
+        if phase == "ready":
+            self.update_label.setText(tr("تم التحقق ✓ جاري إعادة التشغيل…", "Verified ✓ restarting…"))
+            try:
+                apply_update(Path(text))
+            except Exception as exc:
+                self._updating = False; self.btn_update.setEnabled(True)
+                self.update_label.setText(tr("تعذر التحديث: ", "Update failed: ") + str(exc)); return
+            try: self.receiver.stop()
+            except Exception: pass
+            QTimer.singleShot(300, QApplication.instance().quit)
+            return
+        if phase == "error":
+            self._updating = False; self.btn_update.setEnabled(True)
+        self.update_label.setText(text)
+
     def forget_selected(self):
         for item in self.trusted_list.selectedItems():
             device = item.data(Qt.UserRole)
@@ -1875,6 +2045,7 @@ def main():
     if icon.exists(): app.setWindowIcon(QIcon(str(icon)))
     w = MainWindow()
     if instance is not None: start_control_server(w.bus, instance)
+    QTimer.singleShot(6000, w.auto_check_updates)
     if "--tray" in args:
         w.receiver.start()
         # On slow logins Explorer's tray may appear after this process starts.

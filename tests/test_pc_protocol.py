@@ -517,4 +517,67 @@ class ProtocolTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail("Timed out waiting for transfer")
 
+
+@needs_crypto
+class UpdateTests(unittest.TestCase):
+    """Signed update.json: accepted with the right key, refused when forged or when the EXE differs."""
+    def setUp(self):
+        import base64, hashlib, http.server, functools
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        der = self.key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.pub = patch.object(satlink, "UPDATE_PUBLIC_KEY", base64.b64encode(der).decode()); self.pub.start()
+        self.ver = patch.object(satlink, "APP_VERSION", "5.3"); self.ver.start()
+        self.root = Path(tempfile.mkdtemp())
+        exe = os.urandom(300000); name = f"SatLink-Share-PRO-PC-{satlink.update_arch()}.exe"
+        (self.root / name).write_bytes(exe)
+        self.manifest = {"tag": "v9", "android": {}, "pc": {"version": "5.4",
+                         satlink.update_arch(): {"file": name, "size": len(exe), "sha256": hashlib.sha256(exe).hexdigest()}}}
+        self.publish(self.manifest)
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(self.root))
+        handler.log_message = lambda *a: None
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}/"
+
+    def publish(self, manifest, sign=True):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        data = json.dumps(manifest).encode()
+        (self.root / "update.json").write_bytes(data)
+        if sign: (self.root / "update.json.sig").write_bytes(self.key.sign(data, ec.ECDSA(hashes.SHA256())))
+
+    def tearDown(self):
+        self.httpd.shutdown(); self.httpd.server_close(); self.pub.stop(); self.ver.stop()
+
+    def test_newer_signed_update_downloads_and_verifies(self):
+        info = satlink.check_for_update(self.base)
+        self.assertEqual(info["version"], "5.4")
+        path = satlink.download_update(info)
+        self.assertEqual(path.stat().st_size, info["size"]); path.unlink()
+
+    def test_same_version_is_up_to_date(self):
+        with patch.object(satlink, "APP_VERSION", "5.4"):
+            self.assertIsNone(satlink.check_for_update(self.base))
+
+    def test_forged_manifest_is_refused(self):
+        signature = (self.root / "update.json.sig").read_bytes()
+        forged = dict(self.manifest, pc=dict(self.manifest["pc"], version="9.9"))
+        self.publish(forged, sign=False)
+        (self.root / "update.json.sig").write_bytes(signature)
+        with self.assertRaises(satlink.UpdateError): satlink.check_for_update(self.base)
+
+    def test_unsigned_manifest_is_refused(self):
+        (self.root / "update.json.sig").unlink()
+        with self.assertRaises(satlink.UpdateError): satlink.check_for_update(self.base)
+
+    def test_tampered_exe_is_refused(self):
+        info = satlink.check_for_update(self.base)
+        info["sha256"] = "0" * 64
+        with self.assertRaises(satlink.UpdateError): satlink.download_update(info)
+
+    def test_version_compare(self):
+        self.assertGreater(satlink.version_tuple("5.10"), satlink.version_tuple("5.9"))
+
 if __name__ == "__main__": unittest.main()

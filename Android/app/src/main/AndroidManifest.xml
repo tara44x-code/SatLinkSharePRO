@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- قائمة التطبيقات القابلة للفتح، لإرسالها كـ APK -->
     <queries>
@@ -58,6 +59,7 @@
         <service android:name=".ReceiveService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
         <service android:name=".SendService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
