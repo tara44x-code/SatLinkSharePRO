@@ -128,9 +128,32 @@ public class FileStoreUtils {
         return inputStream;
     }
 
-    public static File getPartialFile(Context context, String fileName, long totalSize) throws IOException {
-        File dir = new File(context.getExternalFilesDir(null), "resume_parts");
+    /** مجلد الأجزاء غير المكتملة. بعض أجهزة التلفزيون (أندرويد قديم) ما عندها ذاكرة خارجية للتطبيق، فنرجع للذاكرة الداخلية. */
+    private static File partsDir(Context context) throws IOException {
+        File external = context.getExternalFilesDir(null);
+        if (external != null) {
+            File dir = new File(external, "resume_parts");
+            if ((dir.exists() || dir.mkdirs()) && dir.canWrite()) return dir;
+        }
+        File dir = new File(context.getFilesDir(), "resume_parts");
         if (!dir.exists() && !dir.mkdirs()) throw new IOException("تعذر إنشاء مجلد الاستئناف");
+        return dir;
+    }
+
+    public static boolean canWritePublicDownloads(Context context) {
+        if (Build.VERSION.SDK_INT >= 29) return true;
+        return context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** مكان حفظ احتياطي بدون صلاحيات (Android/data/com.satlink.sharepro/files/Download/Received). */
+    public static File fallbackReceivedDir(Context context) {
+        File base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (base == null) base = new File(context.getFilesDir(), "Download");
+        return new File(base, "Received");
+    }
+
+    public static File getPartialFile(Context context, String fileName, long totalSize) throws IOException {
+        File dir = partsDir(context);
         String safe = sanitizeFileName(baseName(fileName));
         String key = fileName.indexOf('/') < 0
                 ? Math.abs((safe + "_" + totalSize).hashCode()) + "_" + safe + ".part"
@@ -315,7 +338,14 @@ public class FileStoreUtils {
             if (totalSize != 0) throw new IOException("ملف الاستئناف غير موجود");
             if (!partial.createNewFile()) throw new IOException("تعذر إنشاء الملف");
         }
-        File target = legacyTarget(fileName);
+        File target;
+        try {
+            if (!canWritePublicDownloads(context)) throw new IOException("no storage permission");
+            target = legacyTarget(fileName);
+        } catch (IOException e) {
+            // بدون صلاحية التخزين (أو مجلد التنزيلات غير قابل للكتابة): نحفظ بمجلد التطبيق بدل ما يفشل النقل.
+            target = uniqueIn(fallbackReceivedDir(context), sanitizeRelativePath(fileName));
+        }
         if (!partial.renameTo(target)) {
             try (InputStream in = new FileInputStream(partial);
                  OutputStream out = new FileOutputStream(target)) {
@@ -331,6 +361,10 @@ public class FileStoreUtils {
     private static File legacyTarget(String fileName) throws IOException {
         fileName = sanitizeRelativePath(fileName);
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SatLink Share PRO/Received");
+        return uniqueIn(dir, fileName);
+    }
+
+    private static File uniqueIn(File dir, String fileName) throws IOException {
         File file = new File(dir, fileName);
         File parent = file.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs()) throw new IOException("تعذر إنشاء مجلد الاستلام");

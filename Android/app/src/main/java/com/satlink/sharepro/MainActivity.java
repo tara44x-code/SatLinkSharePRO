@@ -233,7 +233,7 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if ("send".equals(screen)) startSearch();
-        if ("receive".equals(screen)) ReceiveService.start(this, null);
+        if ("receive".equals(screen)) { ReceiveService.start(this, null); showReceive(); }
     }
 
     // =================================================================== الهيكل
@@ -796,6 +796,35 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         content.addView(status, lp(-1, -2));
         refreshAddresses();
         content.addView(space(12));
+        if (!FileStoreUtils.canWritePublicDownloads(this)) {
+            // أندرويد 9 وأقدم (مثل أجهزة التلفزيون): بدون صلاحية التخزين تنحفظ الملفات بمجلد التطبيق.
+            LinearLayout warn = new LinearLayout(this);
+            warn.setOrientation(LinearLayout.VERTICAL);
+            warn.setPadding(dp(18), dp(12), dp(18), dp(12));
+            warn.setBackground(new NeonDrawable(NeonDrawable.DANGER, density(), CARD_FILL));
+            warn.addView(text(L.t("⚠ صلاحية التخزين غير مفعّلة", "⚠ Storage permission is off"), 16, AMBER, true), lp(-1, -2));
+            warn.addView(text(L.t("الملفات تنحفظ حالياً بمجلد التطبيق:\n", "Files are saved in the app folder for now:\n")
+                    + FileStoreUtils.fallbackReceivedDir(this).getAbsolutePath()
+                    + L.t("\nاسمح بالتخزين حتى تنحفظ بمجلد التنزيلات.", "\nAllow storage to save them in Downloads."), 13, MUTED, false), lp(-1, -2));
+            View allow = neonButton(L.t("السماح بالتخزين", "Allow storage"), NeonDrawable.WARM, v -> {
+                if (shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        || getSharedPreferences("satlink_share_pro", MODE_PRIVATE).getInt("storage_asked", 0) < 2) {
+                    getSharedPreferences("satlink_share_pro", MODE_PRIVATE).edit()
+                            .putInt("storage_asked", getSharedPreferences("satlink_share_pro", MODE_PRIVATE).getInt("storage_asked", 0) + 1).apply();
+                    requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERMISSIONS);
+                } else {
+                    // رُفضت سابقاً: نفتح إعدادات التطبيق مباشرة
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) { toast(L.t("افتح الإعدادات ← التطبيقات ← SatLink ← الأذونات", "Open Settings → Apps → SatLink → Permissions")); }
+                }
+            });
+            LinearLayout.LayoutParams ap = lp(-1, dp(50));
+            ap.topMargin = dp(8);
+            warn.addView(allow, ap);
+            content.addView(warn, lp(-1, -2));
+            content.addView(space(12));
+        }
 
         LinearLayout vbox = new LinearLayout(this);
         vbox.setOrientation(LinearLayout.VERTICAL);
@@ -893,6 +922,9 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
     }
 
     private void openReceivedFolder() {
+        if (!FileStoreUtils.canWritePublicDownloads(this)) {
+            toast(FileStoreUtils.fallbackReceivedDir(this).getAbsolutePath());
+        }
         try {
             Uri uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/SatLink Share PRO/Received");
             Intent intent = new Intent(Intent.ACTION_VIEW);
