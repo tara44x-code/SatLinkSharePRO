@@ -49,6 +49,8 @@ public final class TransferLog {
         public String source;
         /** تقدم كل جزء عند تقسيم الملف (null إذا ما انقسم). */
         public volatile int[] parts;
+        /** سبب آخر توقف (إن وُجد). */
+        public String error;
         public String targetIp;
         public int targetPort;
 
@@ -114,6 +116,7 @@ public final class TransferLog {
         e.size = size;
         e.state = state;
         e.speed = 0;
+        e.error = null;
         save(context, true);
         notify(e, isNew);
         return e;
@@ -159,6 +162,14 @@ public final class TransferLog {
     }
 
     public static synchronized Entry get(String id) { return entries.get(id); }
+
+    /** يسجل سبب التوقف على ملفات الجلسة التي لم تكتمل. */
+    public static synchronized void error(Context context, String direction, String session, String reason) {
+        String prefix = direction + "|" + session + "|";
+        for (Entry e : entries.values()) {
+            if (e.id.startsWith(prefix) && !STATE_DONE.equals(e.state)) { e.error = reason; notify(e, false); }
+        }
+    }
 
     public static synchronized void parts(Context context, String direction, String session, String name, int[] percents) {
         Entry e = entries.get(direction + "|" + session + "|" + name);

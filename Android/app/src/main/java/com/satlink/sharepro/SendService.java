@@ -165,6 +165,7 @@ public class SendService extends Service implements SenderClient.Listener {
 
     @Override public void onBatchEnded(String batch, boolean completed, boolean cancelled, String error) {
         boolean rejected = error != null && error.contains("رفض");
+        if (error != null) TransferLog.error(this, TransferLog.SEND, batch, error);
         TransferLog.endSession(this, TransferLog.SEND, batch,
                 cancelled ? TransferLog.STATE_CANCELLED : rejected ? TransferLog.STATE_REJECTED : TransferLog.STATE_FAILED);
         String text = completed ? L.t("اكتمل الإرسال إلى ", "Sent to ") + batchPeer

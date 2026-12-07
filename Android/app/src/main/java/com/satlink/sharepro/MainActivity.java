@@ -1153,6 +1153,8 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
             sub.append(state).append(" · ").append(NetworkUtils.formatBytes(e.size));
             if (!TransferLog.STATE_DONE.equals(e.state) && e.size > 0) sub.append(" · ").append(e.percent()).append("%");
         }
+        if (!e.isActive() && !TransferLog.STATE_DONE.equals(e.state) && e.error != null)
+            sub.append("\n⚠ ").append(e.error);
         r.sub.setText(sub.toString());
         r.sub.setTextColor(e.isActive() ? MUTED : color);
         String when = new SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.US).format(new Date(e.time));

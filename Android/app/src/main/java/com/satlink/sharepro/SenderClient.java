@@ -125,12 +125,13 @@ public class SenderClient {
                 } catch (IOException e) {
                     if (cancelled.get()) break;
                     if (attempt >= MAX_ATTEMPTS) throw e;
-                    listener.onLog("انقطع الاتصال، إعادة المحاولة " + attempt + " والإكمال من آخر نقطة...");
+                    listener.onLog(L.t("انقطع الاتصال، إعادة المحاولة ", "Connection lost, retry ") + attempt + L.t(" والإكمال من آخر نقطة...", ", resuming...")
+                            + "\n" + L.t("السبب: ", "Reason: ") + describe(e));
                     sleep(Math.min(8000, 1500L * attempt));
                 }
             }
         } catch (Exception e) {
-            error = e.getMessage() == null ? "تعذر الإرسال" : e.getMessage();
+            error = describe(e);
         } finally {
             boolean userCancelled = cancelled.get();
             for (Socket s : sockets) close(s);
@@ -292,7 +293,9 @@ public class SenderClient {
             }
         }
         if (cancelled.get()) throw new IOException("تم الإلغاء");
-        if (sent != size) throw new IOException("الملف تغيّر أثناء الإرسال: " + item.name);
+        // ليس انقطاعاً بالشبكة: الملف نفسه أقصر من حجمه المعلن، فلا فائدة من إعادة المحاولة.
+        if (sent != size) throw new IllegalStateException(L.t("الملف أقصر من حجمه المعلن (", "The file is shorter than its listed size (")
+                + NetworkUtils.formatBytes(sent) + " / " + NetworkUtils.formatBytes(size) + "): " + item.name);
     }
 
     private void sendParallel(String batch, DeviceInfo device, String fingerprint, byte[] key, int index, FileItem item, long offset, int streams) throws IOException {
@@ -413,6 +416,15 @@ public class SenderClient {
         } finally {
             close(socket);
         }
+    }
+
+    /** وصف قصير للخطأ يظهر للمستخدم حتى نعرف سبب الانقطاع. */
+    static String describe(Throwable e) {
+        String m = e.getMessage();
+        String text = e.getClass().getSimpleName() + (m == null || m.isEmpty() ? "" : ": " + m);
+        if (e.getCause() != null && e.getCause() != e && e.getCause().getMessage() != null)
+            text += " ← " + e.getCause().getMessage();
+        return text.length() > 160 ? text.substring(0, 160) + "…" : text;
     }
 
     private static void skipFully(InputStream inputStream, long bytesToSkip) throws IOException {

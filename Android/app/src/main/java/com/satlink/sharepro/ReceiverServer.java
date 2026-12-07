@@ -56,6 +56,8 @@ public class ReceiverServer {
         /** تقدم كل جزء (0..100) للملف المقسّم، مرتبة حسب موضعها بالملف. */
         default void onParts(String session, String name, int[] percents) {}
         void onSessionEnded(String session, boolean completed, boolean cancelled);
+        /** سبب الانقطاع (يظهر بسطر الملف). */
+        default void onSessionError(String session, String reason) {}
         void onServerFailed(String message, Exception e);
     }
 
@@ -207,7 +209,11 @@ public class ReceiverServer {
             completed = true;
         } catch (Exception e) {
             if (started && !cancelled.contains(socket) && running.get())
-                listener.onLog("انقطع الاستلام؛ الجزء المستلم محفوظ ويكمل عند إعادة الإرسال");
+            {
+                String reason = SenderClient.describe(e);
+                listener.onSessionError(session, reason);
+                listener.onLog(L.t("انقطع الاستلام · السبب: ", "Receiving stopped · reason: ") + reason);
+            }
         } finally {
             if (started) listener.onSessionEnded(session, completed, cancelled.contains(socket));
         }
@@ -412,7 +418,11 @@ public class ReceiverServer {
                 }
             }
             if (started && !cancelled.contains(s) && running.get())
-                listener.onLog("انقطع الاستلام؛ الجزء المستلم محفوظ ويكمل عند إعادة الإرسال");
+            {
+                String reason = SenderClient.describe(e);
+                listener.onSessionError(session, reason);
+                listener.onLog(L.t("انقطع الاستلام · السبب: ", "Receiving stopped · reason: ") + reason);
+            }
         } finally {
             if (keyHex != null) v6Sessions.remove(keyHex);
             if (claimed != null) {

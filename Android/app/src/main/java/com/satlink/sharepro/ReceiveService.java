@@ -271,7 +271,11 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
 
     // ---------------------------------------------------------------- أحداث الاستلام
 
-    @Override public void onLog(String message) { }
+    @Override public void onLog(String message) { update(message, -1); }
+
+    @Override public void onSessionError(String session, String reason) {
+        TransferLog.error(this, TransferLog.RECEIVE, key(session), reason);
+    }
 
     @Override public void onSessionStarted(String session, String sender, int count, long totalBytes) {
         sessionPeers.put(session, sender);
