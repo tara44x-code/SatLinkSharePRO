@@ -495,6 +495,8 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
     }
 
     private void addLan(DeviceInfo d) {
+        if (d == null || d.hostIp == null) return;
+        for (String[] own : NetworkUtils.listAddresses()) if (d.hostIp.equals(own[1])) return; // لا تعرض جهازي نفسه
         ui.post(() -> {
             String name = cleanName(d.name);
             for (DeviceInfo e : lanDevices) if (cleanName(e.name).equals(name) || e.key().equals(d.key())) return;

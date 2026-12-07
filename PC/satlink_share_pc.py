@@ -14,7 +14,7 @@ except ImportError:
     QT_BINDING = "PyQt5"
 
 APP_NAME = "SatLink Share PRO"
-APP_VERSION = "5.4"
+APP_VERSION = "5.5"
 DEVELOPER = "مهند سات لنك"
 ANDROID_TCP_PORT = 8988
 ANDROID_UDP_PORT = 8989
@@ -622,7 +622,7 @@ class ReceiverServer:
             sock.settimeout(120); tune_socket(sock)
             protocol = read_utf(sock)
             if protocol == PING_PROTOCOL:
-                write_utf(sock, pc_name()); write_int(sock, ANDROID_TCP_PORT); return
+                write_utf(sock, pc_name()); write_int(sock, ANDROID_TCP_PORT); write_utf(sock, device_id()); return
             if protocol in (SECURE_PROTOCOL, RANGE_PROTOCOL):
                 identity = tls_identity()  # raises if encryption is unavailable -> sender falls back
                 tls = identity["server"].wrap_socket(sock, server_side=True)
@@ -905,6 +905,9 @@ class Discovery:
             name = read_utf(sock)
             try: port = read_int(sock)
             except Exception: pass
+            try: peer_id = read_utf(sock)  # older versions send no ID
+            except Exception: peer_id = None
+            if peer_id and peer_id == device_id(): return None  # our own receiver answering
             return {"name": name or "SatLink Device", "ip": host, "port": int(port)}
         except Exception:
             return None
@@ -914,8 +917,10 @@ class Discovery:
             except Exception: pass
 
     def _probe_known(self, stop):
+        own = set(local_ipv4_addresses())
         for dev in known_devices():
             if stop.is_set(): return
+            if dev["ip"] in own: continue
             threading.Thread(target=lambda d=dev: self._found(self.probe(d["ip"], d.get("port"), stop)), daemon=True).start()
 
     def _found(self, dev):

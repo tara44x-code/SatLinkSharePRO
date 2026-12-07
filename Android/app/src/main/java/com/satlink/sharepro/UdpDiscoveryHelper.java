@@ -130,7 +130,7 @@ public class UdpDiscoveryHelper {
                             if (address == null) continue;
                             String ip = address.getHostAddress();
                             String myIp = NetworkUtils.findDeviceIp(context);
-                            if (ip == null || ip.equals(myIp)) continue;
+                            if (ip == null || ip.equals(myIp) || isOwnAddress(ip)) continue;
                             if (callback != null) callback.onDeviceFound(new DeviceInfo(name + " · LAN", ip, port));
                         } catch (SocketTimeoutException ignored) {
                             break;
@@ -206,5 +206,10 @@ public class UdpDiscoveryHelper {
     private void closeScanSocket() {
         try { if (scanSocket != null) scanSocket.close(); } catch (Exception ignored) {}
         scanSocket = null;
+    }
+
+    private static boolean isOwnAddress(String ip) {
+        for (String[] a : NetworkUtils.listAddresses()) if (ip.equals(a[1])) return true;
+        return false;
     }
 }

@@ -26,7 +26,13 @@ public class SubnetScanner {
     private volatile AtomicBoolean running = new AtomicBoolean(false);
     private ExecutorService pool;
 
-    public SubnetScanner(Context context) { this.context = context.getApplicationContext(); }
+    /** معرّف هذا الجهاز: أي جهاز يرد بنفس المعرّف هو احنا (مثلاً عنوان شبكة SatLink القديم) فنخفيه. */
+    static volatile String selfId;
+
+    public SubnetScanner(Context context) {
+        this.context = context.getApplicationContext();
+        try { selfId = TrustStore.deviceId(this.context); } catch (Exception ignored) {}
+    }
 
     public void start(Callback callback) {
         stop();
@@ -35,7 +41,9 @@ public class SubnetScanner {
         pool = Executors.newFixedThreadPool(64);
         final ExecutorService p = pool;
         // 1) الأجهزة المعروفة أولاً (تظهر فوراً)
-        for (String ip : knownIps()) p.execute(() -> { if (myRun.get()) report(probe(ip), callback, myRun); });
+        java.util.HashSet<String> mine = new java.util.HashSet<>();
+        for (String[] a : NetworkUtils.listAddresses()) mine.add(a[1]);
+        for (String ip : knownIps()) if (!mine.contains(ip)) p.execute(() -> { if (myRun.get()) report(probe(ip), callback, myRun); });
         // 2) كل العناوين على كل شبكة متصلة، مرتين حتى نلحق الأجهزة النائمة
         LinkedHashSet<String> prefixes = new LinkedHashSet<>();
         ArrayList<String> own = new ArrayList<>();
@@ -84,6 +92,9 @@ public class SubnetScanner {
             String name = in.readUTF();
             int port = NetworkUtils.PORT;
             try { port = in.readInt(); } catch (Exception ignored) {}
+            String id = null;
+            try { id = in.readUTF(); } catch (Exception ignored) {} // النسخ القديمة ما ترسل معرّف
+            if (id != null && id.equals(selfId)) return null; // هذا جهازي نفسه
             return new DeviceInfo(name, host, port);
         } catch (Exception e) {
             return null;

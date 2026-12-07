@@ -133,6 +133,7 @@ public class ReceiverServer {
                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                 out.writeUTF(NetworkUtils.getDeviceName());
                 out.writeInt(NetworkUtils.PORT);
+                out.writeUTF(TrustStore.deviceId(context)); // يخلي الجهاز يميّز نفسه ولا يظهر بقائمته
                 out.flush();
                 return;
             }
