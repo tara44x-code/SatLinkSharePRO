@@ -57,14 +57,25 @@ public final class AppsCatalog {
         return apps;
     }
 
-    /** تطبيق بدون أجزاء = ملف APK واحد. تطبيق مقسّم (ألعاب كثيرة) = مجلد فيه كل الأجزاء للتثبيت ببرنامج مثل SAI. */
-    public static List<FileItem> toFiles(App a) {
+    /**
+     * تطبيق بدون أجزاء = ملف APK واحد.
+     * تطبيق مقسّم (أغلب الألعاب وتطبيقات المتجر) = ملف واحد .apks يجمع كل الأجزاء،
+     * و SatLink بالجهاز المستلم يثبّته مباشرة. لازم يشتغل بخيط خلفي لأنه ينسخ الأجزاء.
+     */
+    public static List<FileItem> toFiles(Context context, App a) {
         ArrayList<FileItem> out = new ArrayList<>();
         String name = FileStoreUtils.sanitizeFileName(a.label);
         if (a.splits == null || a.splits.length == 0) {
             File f = new File(a.base);
             out.add(new FileItem(Uri.fromFile(f), name + ".apk", f.length()));
             return out;
+        }
+        try {
+            File bundle = buildApks(context, a, name);
+            out.add(new FileItem(Uri.fromFile(bundle), name + ".apks", bundle.length()));
+            return out;
+        } catch (Exception e) {
+            // ما أكو مساحة كافية: نرجع للطريقة القديمة (مجلد بيه الأجزاء)
         }
         File base = new File(a.base);
         out.add(new FileItem(Uri.fromFile(base), name + "/" + name + ".apk", base.length()));
@@ -73,5 +84,41 @@ public final class AppsCatalog {
             out.add(new FileItem(Uri.fromFile(f), name + "/" + FileStoreUtils.sanitizeFileName(f.getName()), f.length()));
         }
         return out;
+    }
+
+    private static File buildApks(Context context, App a, String name) throws java.io.IOException {
+        File dir = new File(context.getCacheDir(), "apks");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("no cache dir");
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 6 * 60 * 60 * 1000L) f.delete();
+        if (dir.getUsableSpace() < a.size + 64L * 1024 * 1024) throw new java.io.IOException("no space");
+        File target = new File(dir, name + ".apks");
+        File partial = new File(dir, name + ".apks.part");
+        ArrayList<File> parts = new ArrayList<>();
+        parts.add(new File(a.base));
+        for (String s : a.splits) parts.add(new File(s));
+        long newest = 0;
+        for (File f : parts) newest = Math.max(newest, f.lastModified());
+        if (target.isFile() && target.lastModified() >= newest && target.length() >= a.size) return target; // جاهز من قبل
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                new java.io.BufferedOutputStream(new java.io.FileOutputStream(partial), 1024 * 1024))) {
+            zip.setLevel(0); // بدون ضغط: ملفات APK مضغوطة أصلاً، وهيچ أسرع بكثير
+            byte[] buf = new byte[1024 * 1024];
+            for (int i = 0; i < parts.size(); i++) {
+                File f = parts.get(i);
+                zip.putNextEntry(new java.util.zip.ZipEntry(i == 0 ? "base.apk" : f.getName()));
+                try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) zip.write(buf, 0, n);
+                }
+                zip.closeEntry();
+            }
+        } catch (java.io.IOException e) {
+            partial.delete();
+            throw e;
+        }
+        target.delete();
+        if (!partial.renameTo(target)) { partial.delete(); throw new java.io.IOException("rename failed"); }
+        return target;
     }
 }

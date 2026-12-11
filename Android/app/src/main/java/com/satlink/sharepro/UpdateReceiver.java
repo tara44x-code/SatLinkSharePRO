@@ -20,13 +20,14 @@ public class UpdateReceiver extends BroadcastReceiver {
             return;
         }
         String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        boolean app = intent.getBooleanExtra("app_install", false);
         if (status == PackageInstaller.STATUS_SUCCESS) {
-            Toast.makeText(context, L.t("تم التحديث ✓", "Updated ✓"), Toast.LENGTH_LONG).show();
+            Toast.makeText(context, app ? L.t("تم تثبيت التطبيق ✓", "App installed ✓") : L.t("تم التحديث ✓", "Updated ✓"), Toast.LENGTH_LONG).show();
         } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
-            Toast.makeText(context, L.t("تعذر التحديث: النسخة المثبتة موقّعة بمفتاح مختلف. احذفها مرة وحدة ونصّب النسخة الجديدة.",
-                    "Update failed: the installed app has a different signature. Uninstall it once and install the new version."), Toast.LENGTH_LONG).show();
+            Toast.makeText(context, L.t("تعذر التثبيت: النسخة المثبتة موقّعة بمفتاح مختلف. احذفها مرة وحدة ونصّب النسخة الجديدة.",
+                    "Install failed: the installed app has a different signature. Uninstall it once and install again."), Toast.LENGTH_LONG).show();
         } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-            Toast.makeText(context, L.t("تعذر التحديث: ", "Update failed: ") + (msg == null ? status : msg), Toast.LENGTH_LONG).show();
+            Toast.makeText(context, L.t("تعذر التثبيت: ", "Install failed: ") + (msg == null ? status : msg), Toast.LENGTH_LONG).show();
         }
     }
 }

@@ -725,9 +725,19 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         content.addView(list, lp(-1, -2));
         final ArrayList<AppsCatalog.App> chosen = new ArrayList<>();
         final TextView done = (TextView) neonButton(L.t("إضافة للإرسال", "Add to send"), NeonDrawable.RAINBOW, v -> {
-            for (AppsCatalog.App a : chosen) selectedFiles.addAll(AppsCatalog.toFiles(a));
-            showSend();
-            if (!chosen.isEmpty()) toast(L.t("اضغط على الجهاز المستلم", "Tap the receiving device"));
+            if (chosen.isEmpty()) { showSend(); return; }
+            final ArrayList<AppsCatalog.App> picked = new ArrayList<>(chosen);
+            v.setEnabled(false);
+            ((TextView) v).setText(L.t("جاري تجهيز التطبيقات…", "Preparing apps…"));
+            new Thread(() -> {
+                ArrayList<FileItem> files = new ArrayList<>();
+                for (AppsCatalog.App a : picked) files.addAll(AppsCatalog.toFiles(this, a));
+                ui.post(() -> {
+                    selectedFiles.addAll(files);
+                    showSend();
+                    toast(L.t("اضغط على الجهاز المستلم", "Tap the receiving device"));
+                });
+            }, "satlink-apks").start();
         });
         new Thread(() -> {
             List<AppsCatalog.App> apps = AppsCatalog.load(this);
@@ -1301,6 +1311,7 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
     private void openEntry(TransferLog.Entry e) {
         if (!TransferLog.RECEIVE.equals(e.direction) || !TransferLog.STATE_DONE.equals(e.state) || e.uri == null) return;
         Uri uri = Uri.parse(e.uri);
+        if (AppInstaller.isInstallable(e.name)) { installReceivedApp(uri, e.name); return; }
         if (!"content".equals(uri.getScheme())) { openReceivedFolder(); return; }
         try {
             String type = getContentResolver().getType(uri);
@@ -1311,6 +1322,20 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         } catch (Exception ex) {
             toast(L.t("لا يوجد تطبيق يفتح هذا الملف", "No app can open this file"));
         }
+    }
+
+    private void installReceivedApp(Uri uri, String name) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            toast(L.t("اسمح لـ SatLink بتثبيت التطبيقات، ثم ارجع واضغط على الملف", "Allow SatLink to install apps, then come back and tap the file"));
+            try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception ignored) {}
+            return;
+        }
+        toast(L.t("جاري تجهيز التثبيت…", "Preparing install…"));
+        new Thread(() -> {
+            try { AppInstaller.install(this, uri, name); }
+            catch (Exception ex) { ui.post(() -> toast(L.t("تعذر التثبيت: ", "Install failed: ") + SenderClient.describe(ex))); }
+        }, "satlink-install").start();
     }
 
     @Override public void onTransferChanged(TransferLog.Entry entry, boolean isNew) {
