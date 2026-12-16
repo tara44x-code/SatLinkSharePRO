@@ -23,6 +23,7 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
     public static final String ACTION_STOP = "com.satlink.sharepro.STOP_RECEIVING";
     public static final String ACTION_VNET_ON = "com.satlink.sharepro.VNET_ON";
     public static final String ACTION_VNET_OFF = "com.satlink.sharepro.VNET_OFF";
+    public static final String ACTION_VNET_RESTART = "com.satlink.sharepro.VNET_RESTART";
     public static final String ACTION_DECIDE = "com.satlink.sharepro.DECIDE";
     public static final String EXTRA_REQUEST = "request";
     public static final String EXTRA_DECISION = "decision";
@@ -70,6 +71,11 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
         if (action != null) intent.setAction(action);
         if (Build.VERSION.SDK_INT >= 26 && !ACTION_STOP.equals(action)) context.startForegroundService(intent);
         else context.startService(intent);
+    }
+
+    /** يعيد تشغيل شبكة SatLink بالاسم/كلمة المرور الجديدة، فقط إذا الاستلام شغال (ما يشغّل الاستلام لحاله). */
+    public static void restartNetworkIfRunning(Context context) {
+        if (instance != null) start(context, ACTION_VNET_RESTART);
     }
 
     public static void attach(UiListener listener) {
@@ -218,6 +224,11 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
         }
         if (ACTION_VNET_ON.equals(action)) prefs(this).edit().putBoolean("vnet_enabled", true).apply();
         if (ACTION_VNET_OFF.equals(action)) prefs(this).edit().putBoolean("vnet_enabled", false).apply();
+        if (ACTION_VNET_RESTART.equals(action) && (vnetOn || vnet.isHosting())) {
+            stopVirtualNetwork();
+            main.postDelayed(() -> { if (virtualNetworkWanted(this)) startVirtualNetwork(); }, 1500);
+            return START_STICKY;
+        }
         if (virtualNetworkWanted(this)) startVirtualNetwork(); else stopVirtualNetwork();
         return START_STICKY;
     }
@@ -230,7 +241,8 @@ public class ReceiveService extends Service implements ReceiverServer.Listener {
         vnet.startHosting(NetworkUtils.getDeviceName(), new VirtualNetwork.Callback() {
             @Override public void onLog(String message) { }
             @Override public void onGroupReady(String ssid, String passphrase, String ownerIp) {
-                vnetSsid = ssid; vnetPass = passphrase; vnetIp = ownerIp; vnetMessage = "شغالة";
+                vnetSsid = ssid; vnetPass = passphrase; vnetIp = ownerIp;
+                vnetMessage = vnet.usingSystemCredentials() ? "system" : "شغالة";
                 publishVnet();
             }
             @Override public void onGroupFailed(String reason) {

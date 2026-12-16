@@ -77,6 +77,7 @@ public class VirtualNetwork {
     private String ssid = "";
     private String passphrase = "";
     private int groupInfoTries;
+    private int createTries;
 
     private final Runnable keepVisible = new Runnable() {
         @Override public void run() {
@@ -110,6 +111,9 @@ public class VirtualNetwork {
         return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean usingSystemCredentials;
+    /** صح إذا الجهاز ما قبل الاسم/كلمة المرور الثابتة واستعمل كلمة مرور من النظام. */
+    public boolean usingSystemCredentials() { return usingSystemCredentials; }
     public String getSsid() { return ssid; }
     public String getPassphrase() { return passphrase; }
     public boolean isHosting() { return hosting; }
@@ -134,28 +138,50 @@ public class VirtualNetwork {
         hostName = deviceName == null ? "SatLink" : deviceName;
         if (!ensureChannel(cb)) { if (cb != null) cb.onGroupFailed("شبكة SatLink غير متاحة على هذا الجهاز"); return; }
         hosting = true;
-        manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
-            @Override public void onSuccess() { createGroup(); }
-            @Override public void onFailure(int reason) { createGroup(); }
-        });
+        createTries = 0;
+        resetAndCreate(0);
+    }
+
+    /** ينظف أي شبكة أو بحث قديم (سامسونگ ترفض الإنشاء إذا البحث شغال) ثم ينشئ الشبكة. */
+    private void resetAndCreate(long delayMs) {
+        main.postDelayed(() -> {
+            if (!hosting || channel == null) return;
+            try { manager.stopPeerDiscovery(channel, null); } catch (Exception ignored) {}
+            try { manager.cancelConnect(channel, null); } catch (Exception ignored) {}
+            manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() { main.postDelayed(() -> createGroup(), 500); }
+                @Override public void onFailure(int reason) { main.postDelayed(() -> createGroup(), 300); }
+            });
+        }, delayMs);
     }
 
     private void createGroup() {
         if (!hosting) return;
+        final int attempt = createTries++;
+        // المحاولتين الأولى والثانية باسم وكلمة مرور ثابتة، والثالثة بإعدادات النظام (بعض أجهزة سامسونگ ترفض الاسم المخصص)
+        final boolean custom = Build.VERSION.SDK_INT >= 29 && attempt < 2;
+        final boolean[] customUsed = {custom};
         WifiP2pManager.ActionListener listener = new WifiP2pManager.ActionListener() {
             @Override public void onSuccess() {
-                log("تم إنشاء شبكة SatLink بدون راوتر");
+                log(customUsed[0] ? "تم إنشاء شبكة SatLink بدون راوتر" : "تم إنشاء شبكة SatLink (كلمة المرور من النظام بهذا الجهاز)");
+                usingSystemCredentials = !customUsed[0];
                 groupInfoTries = 0;
                 main.postDelayed(VirtualNetwork.this::fetchGroupInfo, 600);
             }
             @Override public void onFailure(int reason) {
+                if (hosting && attempt < 2 && reason != WifiP2pManager.P2P_UNSUPPORTED) {
+                    log("إعادة محاولة إنشاء شبكة SatLink (" + (attempt + 2) + ")");
+                    resetAndCreate(1500);
+                    return;
+                }
                 hosting = false;
                 String text = "تعذر إنشاء شبكة SatLink: " + reasonText(reason);
+                if (reason == WifiP2pManager.ERROR) text += hintForError();
                 log(text);
                 if (callback != null) callback.onGroupFailed(text);
             }
         };
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (custom) {
             String[] creds = savedCredentials();
             try {
                 WifiP2pConfig config = new WifiP2pConfig.Builder()
@@ -167,6 +193,7 @@ public class VirtualNetwork {
                 manager.createGroup(channel, config, listener);
                 return;
             } catch (Exception e) {
+                customUsed[0] = false;
                 log("تعذر تثبيت اسم الشبكة، سيتم إنشاء اسم تلقائي");
             }
         }
@@ -226,17 +253,53 @@ public class VirtualNetwork {
         if (!searching) unregisterReceiver();
     }
 
-    private String[] savedCredentials() {
+    private String hintForError() {
+        StringBuilder b = new StringBuilder();
+        try {
+            android.location.LocationManager lm = (android.location.LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 28 && lm != null && !lm.isLocationEnabled())
+                b.append(L.t("\n• شغّل الموقع (GPS) من الإشعارات، أندرويد يحتاجه لـ Wi‑Fi Direct", "\n• Turn on Location (GPS); Android needs it for Wi‑Fi Direct"));
+        } catch (Exception ignored) {}
+        b.append(L.t("\n• طفّي نقطة الاتصال (Hotspot) و Smart View/Quick Share إذا شغالة، وطفّي الواي فاي وشغله، وجرب مرة ثانية",
+                "\n• Turn off Hotspot and Smart View/Quick Share, toggle Wi‑Fi off and on, then try again"));
+        return b.toString();
+    }
+
+    // ------------------------------------------------------------------ الاسم وكلمة المرور الثابتة
+
+    public static final String SSID_PREFIX = "DIRECT-SL-";
+
+    /** [الاسم الكامل، كلمة المرور] المحفوظة (تنشأ أول مرة). */
+    public static String[] credentials(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String name = prefs.getString("ssid", null);
         String pass = prefs.getString("pass", null);
         if (name == null || pass == null) {
-            name = "DIRECT-SL-SatLink-" + randomText(4);
+            name = SSID_PREFIX + "SatLink-" + randomText(4);
             pass = randomText(10);
             prefs.edit().putString("ssid", name).putString("pass", pass).apply();
         }
         return new String[]{name, pass};
     }
+
+    private String[] savedCredentials() { return credentials(context); }
+
+    /** يرجع null إذا صحيحة، أو سبب الرفض. الاسم يُكتب بدون البادئة DIRECT-SL-. */
+    public static String validate(String suffix, String pass) {
+        if (suffix == null || suffix.trim().isEmpty()) return L.t("اكتب اسم الشبكة", "Enter a network name");
+        if ((SSID_PREFIX + suffix.trim()).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 32)
+            return L.t("اسم الشبكة طويل، خليه أقصر", "The network name is too long");
+        if (pass == null || pass.length() < 8 || pass.length() > 63) return L.t("كلمة المرور لازم من 8 إلى 63 حرف", "Password must be 8–63 characters");
+        for (char c : pass.toCharArray()) if (c < 32 || c > 126) return L.t("كلمة المرور: حروف إنگليزية وأرقام ورموز فقط", "Password: English letters, digits and symbols only");
+        return null;
+    }
+
+    public static void saveCredentials(Context context, String suffix, String pass) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("ssid", SSID_PREFIX + suffix.trim()).putString("pass", pass).apply();
+    }
+
+    public static String newRandomPassword() { return randomText(10); }
 
     // ------------------------------------------------------------------ جهاز الإرسال
 

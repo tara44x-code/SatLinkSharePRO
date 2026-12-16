@@ -98,6 +98,7 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
     private TextView receiveStatusText;
     private TextView addressesText;
     private TextView vnetText;
+    private View vnetQrButton;
     private Switch vnetSwitch;
     private boolean updatingSwitch;
 
@@ -243,7 +244,7 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         rows.clear();
         historyBox = null; historyDirection = null;
         devicesBox = null; scanText = null; selectionText = null; sendStatusText = null; cancelSendButton = null; multiSendButton = null;
-        receiveStatusText = null; addressesText = null; vnetText = null; vnetSwitch = null;
+        receiveStatusText = null; addressesText = null; vnetText = null; vnetSwitch = null; vnetQrButton = null;
 
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.setLayoutDirection(L.english() ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
@@ -857,6 +858,13 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
         vnetText = text("", 13, MUTED, false);
         vnetText.setOnClickListener(v -> copyPassword());
         vbox.addView(vnetText, lp(-1, -2));
+        LinearLayout vrow = new LinearLayout(this);
+        vrow.setOrientation(LinearLayout.HORIZONTAL);
+        vnetQrButton = neonButton("▦ " + L.t("عرض QR", "Show QR"), NeonDrawable.COOL, v -> showNetworkQr(vnetSsid, vnetPass));
+        vrow.addView(vnetQrButton, weight());
+        vrow.addView(neonButton("✏ " + L.t("تغيير كلمة المرور", "Change password"), NeonDrawable.WARM, v -> editNetworkCredentials()), weight());
+        vbox.addView(space(6));
+        vbox.addView(vrow, lp(-1, dp(48)));
         content.addView(vbox, lp(-1, -2));
         content.addView(space(10));
 
@@ -911,10 +919,12 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
             vnetSwitch.setChecked(on || ReceiveService.virtualNetworkWanted(this) && (message != null && message.startsWith("جاري")));
             updatingSwitch = false;
         }
+        if (vnetQrButton != null) vnetQrButton.setVisibility(on && !vnetSsid.isEmpty() ? View.VISIBLE : View.GONE);
         if (vnetText == null) return;
         if (on && !vnetSsid.isEmpty()) {
-            vnetText.setText(L.t("الهواتف تكتشفك تلقائياً بدون راوتر.\nللحاسبة: اتصل من الواي فاي بالشبكة\nالاسم: ", "Phones find you automatically without a router.\nFor a PC: join this Wi‑Fi network\nName: ")
-                    + vnetSsid + L.t("\nكلمة المرور: ", "\nPassword: ") + vnetPass + L.t("   (اضغط للنسخ)", "   (tap to copy)"));
+            vnetText.setText(L.t("الهواتف تكتشفك تلقائياً بدون راوتر.\nللحاسبة أو موبايل ثاني: امسح QR أو اتصل من الواي فاي\nالاسم: ", "Phones find you automatically without a router.\nFor a PC or another phone: scan the QR or join this Wi‑Fi\nName: ")
+                    + vnetSsid + L.t("\nكلمة المرور: ", "\nPassword: ") + vnetPass + L.t("   (اضغط للنسخ)", "   (tap to copy)")
+                    + ("system".equals(message) ? L.t("\n⚠ هذا الجهاز ما يقبل كلمة مرور ثابتة، فالنظام يختارها", "\n⚠ This device does not accept a fixed password, so the system picks it") : ""));
             vnetText.setTextColor(TEXT);
         } else if (on) {
             vnetText.setText(message == null ? L.t("جاري التشغيل...", "Starting...") : message);
@@ -925,6 +935,71 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
             vnetText.setTextColor(MUTED);
         }
         refreshAddresses();
+    }
+
+    // ---------------------------------------------------------------- شبكة بدون راوتر: QR وكلمة المرور الثابتة
+
+    private void showNetworkQr(String ssid, String pass) {
+        if (ssid == null || ssid.isEmpty()) {
+            String[] c = VirtualNetwork.credentials(this);
+            ssid = c[0]; pass = c[1];
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(8));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.addView(new QrView(this, QrCode.encode(QrCode.wifiText(ssid, pass))), lp(-1, -2));
+        TextView info = text(L.t("الاسم: ", "Name: ") + ssid + L.t("\nكلمة المرور: ", "\nPassword: ") + pass, 15, TEXT, true);
+        info.setGravity(Gravity.CENTER);
+        info.setPadding(0, dp(12), 0, 0);
+        box.addView(info, lp(-1, -2));
+        TextView hint = text(L.t("امسحه بكاميرا الموبايل أو الحاسبة حتى يتصل بالشبكة مباشرة.", "Scan with a phone or PC camera to join the network."), 12, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        box.addView(hint, lp(-1, -2));
+        new AlertDialog.Builder(this).setTitle(L.t("شبكة SatLink بدون راوتر", "SatLink network (no router)"))
+                .setView(box).setPositiveButton(L.t("تم", "Done"), null).show();
+    }
+
+    private void editNetworkCredentials() {
+        String[] c = VirtualNetwork.credentials(this);
+        String suffix = c[0].startsWith(VirtualNetwork.SSID_PREFIX) ? c[0].substring(VirtualNetwork.SSID_PREFIX.length()) : c[0];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(text(L.t("اسم الشبكة (يبدأ تلقائياً بـ DIRECT-SL-)", "Network name (starts with DIRECT-SL-)"), 13, MUTED, false), lp(-1, -2));
+        final EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setText(suffix);
+        box.addView(name, lp(-1, -2));
+        box.addView(text(L.t("كلمة المرور (8 حروف أو أكثر، إنگليزي وأرقام)", "Password (8+ characters, English letters and digits)"), 13, MUTED, false), lp(-1, -2));
+        final EditText pass = new EditText(this);
+        pass.setSingleLine(true);
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        pass.setText(c[1]);
+        box.addView(pass, lp(-1, -2));
+        if (Build.VERSION.SDK_INT < 29)
+            box.addView(text(L.t("⚠ أندرويد هذا الجهاز قديم (أقل من 10)، فالنظام يختار كلمة المرور ولا تثبت.", "⚠ This device runs Android below 10, so the system picks the password."), 12, MUTED, false), lp(-1, -2));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(L.t("اسم وكلمة مرور الشبكة", "Network name and password"))
+                .setView(box)
+                .setPositiveButton(L.t("حفظ", "Save"), null)
+                .setNeutralButton(L.t("عشوائية جديدة", "New random"), null)
+                .setNegativeButton(L.t("إلغاء", "Cancel"), null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> pass.setText(VirtualNetwork.newRandomPassword()));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String n = name.getText().toString().trim(), p = pass.getText().toString();
+                String error = VirtualNetwork.validate(n, p);
+                if (error != null) { toast(error); return; }
+                VirtualNetwork.saveCredentials(this, n, p);
+                ReceiveService.restartNetworkIfRunning(this);
+                toast(L.t("تم الحفظ ✓ الأجهزة المتصلة لازم تتصل من جديد", "Saved ✓ connected devices must reconnect"));
+                dialog.dismiss();
+                if ("settings".equals(screen)) showSettings();
+            });
+        });
+        dialog.show();
     }
 
     private void copyPassword() {
@@ -1049,6 +1124,17 @@ public class MainActivity extends Activity implements TransferLog.Listener, Rece
             content.addView(row, lp(-1, dp(54)));
             content.addView(space(6));
         }
+        content.addView(space(16));
+
+        content.addView(sectionHeader(L.t("شبكة بدون راوتر", "No-router network")), lp(-1, -2));
+        String[] vc = VirtualNetwork.credentials(this);
+        content.addView(text(L.t("الاسم: ", "Name: ") + vc[0] + L.t("\nكلمة المرور: ", "\nPassword: ") + vc[1], 14, TEXT, false), lp(-1, -2));
+        content.addView(space(6));
+        LinearLayout netRow = new LinearLayout(this);
+        netRow.setOrientation(LinearLayout.HORIZONTAL);
+        netRow.addView(neonButton("✏ " + L.t("تغيير", "Change"), NeonDrawable.WARM, v -> editNetworkCredentials()), weight());
+        netRow.addView(neonButton("▦ QR", NeonDrawable.COOL, v -> showNetworkQr(null, null)), weight());
+        content.addView(netRow, lp(-1, dp(52)));
         content.addView(space(16));
 
         content.addView(sectionHeader(L.t("التحديثات", "Updates")), lp(-1, -2));
